@@ -34,7 +34,8 @@ def call(op: str, timeout: float = 60, **args):
             f"OpenUtau ブリッジ ({HOST}:{PORT}) に接続できません。openutau_status で対処法を確認してください",
         ) from e
     if not data.get("ok"):
-        msg = data.get("error", "unknown error")
+        # plugin DLLs built before 0.5.0 still name the old tool
+        msg = data.get("error", "unknown error").replace("use list_expressions", "see get_project expressions")
         raise OpenUtauError(f"OpenUtau: {msg}", f"OpenUtau でエラー: {msg}")
     return data.get("result")
 

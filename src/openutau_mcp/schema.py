@@ -5,7 +5,9 @@ or flatten to strings. Only the advertised schema is simplified: arguments are s
 models, so every tool accepts exactly what it accepted before (e.g. a pitch as 60 or "60" or "C4").
 """
 
+import pydantic
 from mcp.server import fastmcp
+from mcp.server.fastmcp.exceptions import ToolError
 
 
 def simplify(schema: dict) -> dict:
@@ -58,7 +60,17 @@ def _collapse(branches: list[dict]) -> dict:
 
 
 class FastMCP(fastmcp.FastMCP):
-    """FastMCP whose tools/list advertises simplified input schemas."""
+    """FastMCP whose tools/list advertises simplified input schemas and whose argument errors are bilingual."""
+
+    async def call_tool(self, name, arguments):
+        try:
+            return await super().call_tool(name, arguments)
+        except ToolError as e:
+            if not isinstance(e.__cause__, pydantic.ValidationError):
+                raise
+            # pydantic rejects bad arguments before the tool runs, so the tool's own bilingual errors never apply
+            why = "; ".join(f"{'.'.join(map(str, err['loc']))}: {err['msg']} (got {err.get('input')!r})" for err in e.__cause__.errors())
+            raise ToolError(f"Invalid arguments for {name}: {why} / {name} の引数が不正です: {why}") from e.__cause__
 
     async def list_tools(self):
         tools = await super().list_tools()

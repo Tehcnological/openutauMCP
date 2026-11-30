@@ -37,8 +37,8 @@ Never pass `force=true` unless the user agreed to lose unsaved work.
    in the report. A tag that is not installed (e.g. "EN CVVC") does not exist: do not ask for it, pick from the
    ranking. A wrong singer/phonemizer pair renders as silence, hums or garbled sounds.
 5. **Build in stages, save after each:**
-   a. Notes: `new_project` (only if the user agrees) → `set_tempo` → `set_time_signature` → track setup →
-      `add_part` → `add_melody(part, "A4:1 A4:1 B4:2 r:1 ...")` → `fit_part`. Save.
+   a. Notes: `new_project` (only if the user agrees) → `update_project(bpm, time_signature)` → track setup →
+      `add_part` → `add_melody(part, melody="A4:1 A4:1 B4:2 r:1 ...")` → `update_part(fit_to_notes=true)`. Save.
    b. Lyrics: `set_lyrics` per phrase, then `list_phonemes`: every phoneme must have `has_oto: true` (classic
       banks; see section 9 for DiffSinger). Save.
    c. Pitch and expression (sections 5–6). Save.
@@ -99,7 +99,7 @@ without being asked.
   Never run phrases back-to-back. The gap is also where breaths go.
 - Minimum note length: 16th (120) below ~100 BPM, 32nd (60) at any tempo. Merge or re-rhythm anything shorter.
 - No overlapping notes and no zero/negative lengths.
-- A fan-made UST: `ust_import` the .ust itself. It keeps each note's vibrato (VBR) and portamento
+- A fan-made UST: `convert_ust` the .ust itself into a .ustx. It keeps each note's vibrato (VBR) and portamento
   (PBS/PBW/PBY/PBM) exactly as OpenUtau's own importer does; a MIDI made from the UST keeps only notes and lyrics.
 - Imported UST/MIDI: a short rest inside a word may be a dropped melisma (the vowel moving to a new pitch), not a
   pause. Compare with the original recording (`reference_check.py notes`, section 5b) and fill the gap with a `+`
@@ -107,7 +107,7 @@ without being asked.
 - Long held notes at phrase ends: singers usually release them after 55-70 % of the written length and breathe.
   A synth that holds every long note to full length sounds strained: shorten those notes (with the original as
   the guide when there is one).
-- Phoneme timing by hand (`edit_notes` / `ustx_edit_notes` → `phoneme_overrides: [{index, offset, preutter_delta,
+- Phoneme timing by hand (`edit_notes`, live or with `path` → `phoneme_overrides: [{index, offset, preutter_delta,
   overlap_delta}]`): `index` = phoneme within the note (from `list_phonemes`), `offset` in ticks (-30 = consonant
   30 ticks earlier), deltas in ms; 0 clears, `list_notes` shows them. OpenUtau clamps preutter/overlap to what the
   sample and the previous note allow, so a delta can come back as nothing: read `list_notes` / `list_phonemes`.
@@ -125,14 +125,14 @@ The scripts are in `scripts\` next to this file (`SCRIPTS` below). They need a P
 `PY = %LOCALAPPDATA%\song-analysis\venv\Scripts\python -I`. ffmpeg must be on PATH.
 
 1. **Measure:** `PY SCRIPTS\analyze_backing.py TRACK.wav [--speed 1.25] --json facts.json` → tempo fitted to a
-   constant grid ("steady" = a fixed `set_tempo` will follow it), time of beat 1, key with confidence (r above
+   constant grid ("steady" = a fixed tempo via `update_project(bpm)` will follow it), time of beat 1, key with confidence (r above
    ~0.75 is clear), tuning offset, chord per bar, the repeating chord loop, loudness per bar. `--speed` gives the
    numbers for the track sped up with pitch kept (`ffmpeg -af atempo=1.25`). `--table *.wav` = one tempo/key row
    per file when the user is choosing a backing.
 2. **Confirm by ear:** `PY SCRIPTS\check8.py TRACK.wav facts.json check.wav [start_bar]` = 8 bars of backing +
    click (high = beat 1) + the key's scale and tonic arpeggio. Send it; the user says "in time and in tune" in
    seconds. Fix the analysis before writing anything.
-3. **Grid in OpenUtau:** `set_tempo(bpm)` with the measured value; 480 ticks/beat, so backing bar *b* starts at
+3. **Grid in OpenUtau:** `update_project(bpm=...)` with the measured value; 480 ticks/beat, so backing bar *b* starts at
    `beat1_s + b * bar_s` and song tick = `(t_s - start_s) * bpm / 60 * 480`. Put song bar 0 on a measured bar
    line where the chord loop starts. The MCP **cannot add audio (wave) parts**: render the vocals and lay them over
    the backing in the mix (step 5), or ask the user to drag the backing WAV onto a track in OpenUtau. A simple
@@ -140,7 +140,7 @@ The scripts are in `scripts\` next to this file (`SCRIPTS` below). They need a P
    (`ffmpeg -ss <start_s> -t <len> -i TRACK.wav -ar 44100 -ac 2 backing_seg.wav`), vocal stem at offset 0.
 4. **Write chorus first:** one 8-bar chorus over the loop; iterate with the user until they like the hook (A/B per
    section 12), then the other sections one approved section at a time, each starting on the loop. Rules: section 7.
-5. **Stems and mix:** `export_wav(path, per_track=true)` (one WAV per track: lead, harmony, answer...), then
+5. **Stems and mix:** `export_project(path, per_track=true)` (one WAV per track: lead, harmony, answer...), then
    - `PY SCRIPTS\assemble.py out.wav LENGTH_S stem.wav@OFFSET_S ...` lays takes on the song timeline;
    - optional per-stem ffmpeg (lead `highpass=f=120,deesser=i=0.4,acompressor=threshold=-22dB:ratio=2.5:attack=8:release=120:makeup=3`,
      harmony `highpass=f=200,acompressor=threshold=-24dB:ratio=3:attack=8:release=120:makeup=3`);
@@ -179,7 +179,7 @@ The scripts are in `scripts\` next to this file (`SCRIPTS` below). They need a P
   On DiffSinger banks the scoop and the phrase-end fall sounded wrong in testing ("the trailoff and the change in
   pitch"): leave them off unless the user asks, and A/B them (section 12). To remove one:
   `set_pitch(part, indices, [{x:-40,y:0},{x:40,y:0}], snap_first=true)` restores the plain default slide.
-- Vibrato (`edit_notes` → `vibrato`): only on notes ≥ 1 beat (480); in practice on held notes of ≥ 2 beats in the
+- Vibrato (`edit_notes` → `vibrato` per note in `edits`, or top-level `vibrato` + `indices` for many notes): only on notes ≥ 1 beat (480); in practice on held notes of ≥ 2 beats in the
   middle of a phrase. Defaults: `length` 40–60 (starts partway in), `depth` 15–25 cents, `period` 170–200 ms,
   `in` 20, `out` 20. Never on short notes. Avoid it on the last held note of a phrase unless asked (users asked for
   it removed there in a cappella tests; over a backing track it won on long held hook notes, see section 7).
@@ -189,12 +189,12 @@ The scripts are in `scripts\` next to this file (`SCRIPTS` below). They need a P
   color and a breathiness ramp at phrase ends all sounded odd on some DiffSinger voices: audition any soft ending
   with an A/B before applying it everywhere.
 - Consonant clarity (`vel`, default 100): 110–130 for English words that get lost; leave Japanese at 100.
-- Breaths: put a breath before phrases where the bank has one. Find it with `search_oto(voicebank, "吸")` or
+- Breaths: put a breath before phrases where the bank has one. Find it with `get_singer(singer, alias_query="吸")` or
   `"br"` / `"breath"`; place a short note (8th) in the gap before the phrase with that lyric, then confirm
   `has_oto: true` in `list_phonemes`. No breath sample: leave the gap empty.
 - Breathiness/gender (`bre`, `gen`): small values only (bre ≤ 30, gen within ±15).
 - Expression curves (`set_curve(part, abbr, [[tick, value], ...])`, part-relative ticks, straight lines between
-  points; `get_curve` to read, `clear_curve` to reset): `dyn` dynamics, and on DiffSinger banks `tenc` tension,
+  points; `get_curve` to read, `set_curve` without points to reset): `dyn` dynamics, and on DiffSinger banks `tenc` tension,
   `brec` breathiness, `genc` gender, `voic` voicing. Gentle shapes per phrase: `dyn` 0 → peak +15 to +20 → back to 0
   at the phrase end (a -40 drop at the end sounded odd on some voices); `tenc` 0–30 only at climaxes; `brec` 10–30
   on genuinely soft passages. Observed ranges on 0.1.576: `dyn` -240..120, `brec` -100..100. Stay within about a
@@ -207,7 +207,7 @@ The scripts are in `scripts\` next to this file (`SCRIPTS` below). They need a P
   banks move pitch themselves too, so expect the same there. Prefer song-wide changes (note releases,
   verse/chorus contrast, vibrato on held notes, mix balance) and hand-tune only the notes the user points at.
   Plain UTAU banks hold a flat pitch, so a reference curve might help there: untested, say so if you try it.
-- New voicebank installed while OpenUtau is open: `refresh_singers` instead of restarting.
+- New voicebank installed while OpenUtau is open: `list_singers(refresh=true)` instead of restarting.
 - Range: use the range in the bank's readme / `voicebanks.md`. Unknown: flag any note far outside the rest of the
   melody (more than ~an octave from its middle) and ask before keeping it.
 
@@ -257,7 +257,7 @@ Run `list_notes` and `list_phonemes` for every part and confirm:
   flag, so trust `rank_phonemizers` and the audio over it, and say which you relied on;
   phonemizer is the `rank_phonemizers` best for that singer;
 - vibrato only on long notes; expression values inside the defaults above;
-- parts trimmed (`fit_part`); project saved; `get_project.saved` is true.
+- parts trimmed (`update_part(fit_to_notes=true)`); project saved; `get_project.saved` is true.
 Fix what you can; list what you can't.
 
 ## 10. Report / 報告
@@ -269,7 +269,7 @@ Fix what you can; list what you can't.
    on an 8th, high "ee", consonant cluster before a short note).
 5. Credits and licence notes for every voicebank used.
 6. What you did not do or check (e.g. "did not listen", "pitch curves left default").
-7. Render times: `export_wav` returns almost instantly (about 0.1 s even for DiffSinger) because OpenUtau pre-renders
+7. Render times: `export_project` to a .wav returns almost instantly (about 0.1 s even for DiffSinger) because OpenUtau pre-renders
    phrases in the background while you edit. Do not quote that as the render time; say it is not measurable.
 
 ## 11. MCP tool behaviour and gotchas / ツールの癖
@@ -277,30 +277,31 @@ Fix what you can; list what you can't.
 Observed on OpenUtau 0.1.576 with this MCP server:
 
 - **One call at a time.** Edits sent in the same message collide: `OpenUtau is in the middle of an edit (open undo
-  group)` and a `NullReferenceException` from `fit_part`. A stuck undo group blocks every later edit. Recovery:
-  `save_project` (saving still works), then `open_project` on that saved file (without `force`).
+  group)` and a `NullReferenceException` from `update_part(fit_to_notes=true)`. A stuck undo group blocks every
+  later edit. Recovery: `save_project` (saving still works), then `open_project` on that saved file (without
+  `force`).
 - **The live project can be replaced while you work** (seen twice: an unrelated saved project, then an earlier
   version of the same song, replaced the open one; cause not found). Signs: a summary whose `file_path`, tempo or
-  tracks are not yours, or `export_wav` returning a file named after a track you did not create. Rules: save to a
-  fresh file name early; read `file_path`/tracks in the summary that `save_project`, `fit_part`, `add_part` and
+  tracks are not yours, or `export_project` returning a file named after a track you did not create. Rules: save to a
+  fresh file name early; read `file_path`/tracks in the summary that `save_project`, `update_part`, `add_part` and
   `update_track` return before trusting any silent edit; if it changed, stop, delete any wrong export you made,
   `open_project` your saved file (no `force`) and redo only the lost edits. Unsaved work in the swapped-out project
   is gone, so save often. Never `save_project` with a path while the wrong project is live: it writes that project
   under your file name.
-- `fit_part` is needed after almost every edit: `add_melody` pads a bar, `edit_notes` can grow the part by a bar,
-  and `import_tracks` pads a beat. A longer part makes a longer WAV.
+- `update_part(fit_to_notes=true)` is needed after almost every edit: `add_melody` pads a bar, `edit_notes` can grow
+  the part by a bar, and `open_project(import_tracks=true)` pads a beat. A longer part makes a longer WAV.
 - `add_melody` takes MIDI numbers (`62:3 59:3 r:1 ...`) as well as names, lowercases lyrics and accepts `+` and
   apostrophes (`I'm`).
-- `export_wav(path, per_track=true)` writes `<path-stem>_<trackname>.wav` for **every** track each time, so name
+- `export_project(path, per_track=true)` writes `<path-stem>_<trackname>.wav` for **every** track each time, so name
   tracks in lower case to get predictable files (`line_lem.wav`). `per_track=false` writes one mixdown. Per-track
   export temporarily mutes the other tracks and may leave them muted in the live project: re-check `mute` before
   building on it. Output was 44.1 kHz mono 16-bit for DiffSinger and classic banks alike (per-track; the mixdown is
   stereo). OpenUtau always writes 16-bit: there is no bit-depth option.
-- `set_note_expression(value=null)` resets; `clear_curve` resets a curve; `edit_notes(vibrato={length:0})` turns
-  vibrato off; `set_pitch(..., [{x:-40,y:0},{x:40,y:0}], snap_first=true)` restores the default slide. `edit_notes`
+- `set_note_expression(value=null)` resets; `set_curve` without points resets a curve; `edit_notes(edits=[{index, vibrato:{length:0}}])` turns
+  vibrato off (top-level `vibrato` without `indices` changes every note); `set_pitch(..., [{x:-40,y:0},{x:40,y:0}], snap_first=true)` restores the default slide. `edit_notes`
   takes several notes per call (e.g. re-pitch a whole 20-note part in one call), and `tone` is an absolute MIDI number.
 - `remove_track` renumbers the tracks after it: remove the higher index first.
-- `import_tracks(path, import_tempo=false)` imports the tracks *of another project file* into the open one. Imported
+- `open_project(path, import_tracks=true, import_tempo=false)` imports the tracks *of another project file* into the open one. Imported
   parts keep notes, lyrics, curves and note expressions.
 - `list_phonemes` on a DiffSinger part shows `has_oto: false` and `duration: 0` for everything (see section 9).
 - Autosaves (`*-autosave.ustx`) appear next to projects; ignore them.
@@ -310,10 +311,11 @@ Observed on OpenUtau 0.1.576 with this MCP server:
 To compare banks or variants of one phrase:
 
 1. Build **one** track completely (notes, lyrics, expression), `save_project` as `<song>-base.ustx`.
-2. `import_tracks(<base>)` once per extra copy. All copies share notes and expression.
+2. `open_project(<base>, import_tracks=true)` once per extra copy. All copies share notes and expression.
 3. `update_track(track=n, singer=<id>, phonemizer="DIFFS EN", name="<lowercase name>")` for each copy. Then
    `save_project` to a new name (refreshes `voice_colors`) and apply per-bank things such as `clr`.
-4. `fit_part` the parts that grew, save as the next `-vN`, `export_wav(per_track=true)` into the output folder.
+4. `update_part(fit_to_notes=true)` the parts that grew, save as the next `-vN`, `export_project(per_track=true)` into
+   the output folder.
    Name any reference renders from other tools to match: `<line>_<who>.wav`.
 5. For an A/B of a single idea (e.g. "the ending sounds weird"), do not guess: make 2-3 tracks that differ in exactly
    one thing, name them for what differs (`A_low`, `B_mid`, `C_high`), export to a `*_variants` folder and ask
@@ -356,7 +358,7 @@ Never claim a render "sounds good". You can verify, and should state exactly wha
 3. Give each part to the voice whose **comfortable sustained register** (`voicebanks.md`) it fits. A voice that is
    weak when low must stay above its floor, so put it *above* the melody (upper harmony) where the melody dips, and
    constrain its notes to its window. Melody to the voice that is happy at the melody's register.
-4. Re-pitch with `edit_notes` (all notes of a part in one call), `fit_part`, save as a new `-harmony` project and
+4. Re-pitch with `edit_notes` (all notes of a part in one call), `update_part(fit_to_notes=true)`, save as a new `-harmony` project and
    export per track. Another renderer can supply a part (e.g. a bass line): render it from the same notes, and
    expect a different lead-in and sample rate.
 5. Mix with `mix_stems.py out.wav "<stem>|<pan>|<weight>[|align]" ...`. It resamples to 44.1 kHz, RMS-matches each

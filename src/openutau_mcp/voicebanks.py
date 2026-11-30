@@ -163,7 +163,7 @@ def find_voicebank(query: str) -> dict:
     for b in banks:
         if q in b["id"].lower() or q in (b["name"] or "").lower():
             return b
-    raise OpenUtauError(f"Voicebank '{query}' not found; use list_voicebanks", f"音源 '{query}' が見つかりません。list_voicebanks で確認してください")
+    raise OpenUtauError(f"Voicebank '{query}' not found; use list_singers", f"音源 '{query}' が見つかりません。list_singers で確認してください")
 
 
 def parse_oto(path: str, encoding: str = "shift_jis") -> list[dict]:

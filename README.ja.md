@@ -10,7 +10,7 @@ MCP クライアント（Claude、Cursor、VS Code、Codex、Gemini CLI など�
 
 | 部品 | 役割 |
 |---|---|
-| `src/openutau_mcp`（Python、stdio MCP サーバー） | 71 個のツール。ライブ操作はプラグイン経由。`ustx_*`・`ust_*`・音源・ユーティリティは OpenUtau を閉じたままでも使えます。 |
+| `src/openutau_mcp`（Python、stdio MCP サーバー） | 35 個のツール。ライブ操作はプラグイン経由。`path=` を指定すると `.ustx` ファイルを直接編集し、歌手・`.ust`・歌詞のツールも OpenUtau を閉じたままで使えます。 |
 | `plugin/`（C# の OpenUtau プラグイン DLL） | OpenUtau 起動時に自動で動き、`127.0.0.1:51128` で操作 API を提供します。 |
 
 ## 必要なもの
@@ -191,9 +191,8 @@ JSON では `"env": {"OPENUTAU_EXE": "D:\\Apps\\OpenUtau\\OpenUtau.exe"}`、TOML
 `skill/SKILL.md` をスキルとして入れることもできます（例 `.claude/skills/openutau/SKILL.md`）。スキルに対応しない
 エージェントやクライアント向けの説明は [AGENTS.md](AGENTS.md) にあります。
 
-ツールは 71 個あります。VS Code は1回のリクエストで 128 個まで、Cursor は以前は最初の 40 個しか送らなかったので、
-ツールが多すぎると警告されたら使わないものをオフにします（VS Code：チャットのツール選択、Codex：`enabled_tools`、
-Gemini CLI：`includeTools`）。
+ツールは 35 個で、それぞれに MCP のアノテーション（読み取り専用・破壊的・冪等）が付いています。どのクライアントの
+ツール数の上限にも収まります（Cursor は以前は最初の 40 個しか送りませんでした）。
 
 ### 曲作り用スクリプト（任意）
 
@@ -212,7 +211,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 uv、.NET 10 SDK、プラグインのビルドに使う OpenUtau のインストールが必要です（`C:\Program Files\OpenUtau` 以外なら
 `-OpenUtauDir "D:\Apps\OpenUtau"`、ユーザーフォルダーの SDK なら `-Dotnet $env:USERPROFILE\.dotnet-sdk10\dotnet.exe`）。
 `dist\openutau-mcp.exe`（PyInstaller、約 20 MB、プラグイン入り）、`dist\OpenUtauMcp.Plugin.dll`、`SHA256SUMS.txt`、
-中に入ったパッケージの一覧を作ります。`v0.4.0` のようなタグを push すると GitHub Actions が同じスクリプトを
+中に入ったパッケージの一覧を作ります。`v0.5.0` のようなタグを push すると GitHub Actions が同じスクリプトを
 （OpenUtau 0.1.576 を使って）実行し、ファイルを下書きのリリースに添付します。公開は手動です。
 
 ## 使い方
@@ -245,19 +244,26 @@ AI アシスタントにこう頼みます。
 
 ### ツール一覧
 
-- **アプリ**：`openutau_status`、`launch_openutau`、`close_openutau`
-- **ライブ（ブリッジ経由）**：プロジェクト（`get_project`、`new_project`、`open_project`、`save_project`、
-  `import_tracks`、`undo`、`redo`）、テンポ・拍子・キー、一覧（`list_singers`、`list_phonemizers`、
-  `list_expressions`）、トラック、パート、音符（`list_notes`、`add_notes`、`edit_notes`（音素タイミングの上書きも可）、`replace_lyrics`、
-  `delete_notes`、`set_note_expression`）、歌詞（`assign_lyrics`、`set_lyrics`）、メロディと歌詞を一度に（`add_melody`、例 `A4:1 A4:1 B4:2 r:1`）、
-  `fit_part`（パートを音符に合わせて伸縮）、`rank_phonemizers`（歌手に最適な音素化器）、ピッチ曲線（`set_pitch`）、
-  表情カーブ（`get_curve`、`set_curve`、`clear_curve`）、`refresh_singers`、`list_phonemes`、
-  再生（`play`、`pause`、`stop`、`seek`）、書き出し（`export_midi`、`export_wav`：OpenUtau の出力どおり 44.1 kHz 16 bit の WAV、ビット深度は選べません）
-- **ファイル（OpenUtau を閉じたままで可）**：`ustx_create`、`ustx_summary`、`ustx_set_tempo`、`ustx_add_track`、
-  `ustx_set_track_singer`、`ustx_add_voice_part`、`ustx_add_notes`、`ustx_list_notes`、`ustx_edit_notes`、
-  `ustx_delete_notes`、`ustx_set_vibrato`、`ustx_assign_lyrics`、`ustx_add_melody`、`ustx_fit_part`、`ust_import` / `ust_export`（音符ごとの VBR ビブラートと PBS/PBW/PBY/PBM ピッチを保持）
-- **音源**：`list_voicebanks`、`get_voicebank`、`search_oto`
-- **ユーティリティ**：`note_to_midi`、`midi_to_note`、`beats_to_ticks`、`ticks_to_beats`、`split_lyrics`
+*path* の付いたツールは任意の `path` を取ります。`.ustx` のパスを渡すとそのファイルを直接編集し（OpenUtau は閉じたままで可）、
+省略すると OpenUtau で開いているプロジェクトを編集します。
+
+- **アプリ**：`openutau_status`、`usage_guide`、`launch_openutau`、`close_openutau`
+- **プロジェクト**：`get_project` *path*（表情一覧も返す）、`new_project` *path*、`open_project`（`import_tracks=true` で
+  別ファイルのトラックを追加）、`save_project`、`update_project` *path*（テンポ・テンポ変更・拍子・キー）、`undo_redo`
+- **歌手**：`list_singers`（OpenUtau に読み込まれた歌手、または `source="disk"` で OpenUtau なし。`refresh=true` で再読み込み）、
+  `get_singer`（oto セットとエイリアス検索）、`list_phonemizers`、`rank_phonemizers`（歌手に最適な音素化器）
+- **トラックとパート**：`add_track` *path*、`update_track` *path*、`remove_track`、`add_part` *path*、`update_part` *path*
+  （`fit_to_notes=true` で音符に合わせる）、`remove_part`
+- **音符と歌詞**：`list_notes` *path*、`add_notes` *path*、`add_melody` *path*（歌詞テキストと `A4:1 A4:1 B4:2 r:1` の
+  ようなメロディ、または長さと音高）、`set_lyrics` *path*（既存の音符の歌詞）、`edit_notes` *path*（ビブラート（複数の音符にまとめても可）と音素
+  タイミングも）、`delete_notes` *path*、`split_lyrics`（分割の確認）
+- **音作り**：`set_note_expression`、`set_pitch`（ピッチ曲線）、`get_curve`、`set_curve`（表情カーブ。点なしで既定に戻す）、
+  `list_phonemes`
+- **出力**：`playback`（再生・一時停止・停止・移動）、`export_project`（`.wav` はミックスまたはトラックごと、OpenUtau の
+  出力どおり 44.1 kHz 16 bit。`.mid` は MIDI）、`convert_ust`（`.ust` と `.ustx` の相互変換。音符ごとの VBR ビブラートと
+  PBS/PBW/PBY/PBM ピッチを保持）
+
+0.5.0 で 0.4 の 71 個のツールをこの 35 個にまとめました。旧名と新名の対応は [README.md](README.md#tools) を参照してください。
 
 ## セキュリティ
 
@@ -268,7 +274,7 @@ AI アシスタントにこう頼みます。
 ## テスト
 
 ```bash
-.venv\Scripts\python tests\e2e_test.py          # ファイル・音源・ユーティリティ（stdio 経由）
+.venv\Scripts\python tests\e2e_test.py          # ファイル編集（path=）・歌手・歌詞（stdio 経由）
 .venv\Scripts\python tests\e2e_test.py --live   # 起動中の OpenUtau も操作（プラグインが必要）
 .venv\Scripts\python tests\schema_check.py      # 全ツールのスキーマを厳しいクライアントの規則で検査
 ```

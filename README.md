@@ -10,7 +10,7 @@ Two parts:
 
 | Part | What it does |
 |---|---|
-| `src/openutau_mcp` (Python, stdio MCP server) | 71 tools. Live tools talk to the plugin; `ustx_*`, `ust_*`, voicebank and utility tools work with OpenUtau closed. |
+| `src/openutau_mcp` (Python, stdio MCP server) | 35 tools. Live tools talk to the plugin; with `path=` a tool edits a `.ustx` file directly, and the singer, `.ust` and lyric tools also work with OpenUtau closed. |
 | `plugin/` (C# OpenUtau plugin DLL) | Starts automatically inside OpenUtau and serves a local control API on `127.0.0.1:51128`. |
 
 ## Requirements
@@ -189,9 +189,8 @@ not pass server instructions to the model; if the assistant skips steps, ask it 
 users can install `skill/SKILL.md` as a skill instead (e.g. `.claude/skills/openutau/SKILL.md`). See
 [AGENTS.md](AGENTS.md) for agents and clients without skill support.
 
-The server has 71 tools. VS Code allows 128 tools per request and Cursor used to send only the first 40, so if a
-client warns about too many tools, turn off the ones you do not need (VS Code: the tools picker in Chat; Codex:
-`enabled_tools`; Gemini CLI: `includeTools`).
+The server has 35 tools, each with MCP annotations (read-only, destructive, idempotent), so it fits under every
+client's tool limit (Cursor used to send only the first 40).
 
 ### Song scripts (optional)
 
@@ -211,7 +210,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 It needs uv, a .NET 10 SDK and an OpenUtau install to compile the plugin against (`-OpenUtauDir "D:\Apps\OpenUtau"`
 if it is not in `C:\Program Files\OpenUtau`; `-Dotnet $env:USERPROFILE\.dotnet-sdk10\dotnet.exe` for a user-folder
 SDK). It writes `dist\openutau-mcp.exe` (PyInstaller, about 20 MB, plugin inside), `dist\OpenUtauMcp.Plugin.dll`,
-`SHA256SUMS.txt` and the list of packages inside. Pushing a tag such as `v0.4.0` runs the same script on GitHub
+`SHA256SUMS.txt` and the list of packages inside. Pushing a tag such as `v0.5.0` runs the same script on GitHub
 Actions (against OpenUtau 0.1.576) and attaches the files to a draft release, which you publish by hand.
 
 ## Usage
@@ -243,22 +242,38 @@ undo step in OpenUtau.
 | English X-SAMPA | `EnXSampaPhonemizer` (`EN X-SAMPA`) |
 | English lyrics on a Japanese bank | `ENtoJAPhonemizer` (`EN to JA`) |
 
-### Tool groups
+### Tools
 
-- **App**: `openutau_status`, `launch_openutau`, `close_openutau`
-- **Live (bridge)**: project (`get_project`, `new_project`, `open_project`, `save_project`, `import_tracks`, `undo`,
-  `redo`), tempo/time signature/key, catalog (`list_singers`, `list_phonemizers`, `list_expressions`), tracks,
-  parts, notes (`list_notes`, `add_notes`, `edit_notes` incl. phoneme timing overrides, `replace_lyrics`,
-  `delete_notes`, `set_note_expression`),
-  lyrics (`assign_lyrics`, `set_lyrics`), melody + lyrics in one call (`add_melody`, e.g. `A4:1 A4:1 B4:2 r:1`),
-  `fit_part` (shrink/grow a part to its notes), `rank_phonemizers` (best phonemizer for a singer), pitch curves
-  (`set_pitch`), expression curves (`get_curve`, `set_curve`, `clear_curve`), `refresh_singers`, `list_phonemes`, playback (`play`, `pause`, `stop`, `seek`),
-  export (`export_midi`; `export_wav` writes 44.1 kHz 16-bit WAV as OpenUtau renders it, with no bit-depth option)
-- **Files (OpenUtau may be closed)**: `ustx_create`, `ustx_summary`, `ustx_set_tempo`, `ustx_add_track`,
-  `ustx_set_track_singer`, `ustx_add_voice_part`, `ustx_add_notes`, `ustx_list_notes`, `ustx_edit_notes`,
-  `ustx_delete_notes`, `ustx_set_vibrato`, `ustx_assign_lyrics`, `ustx_add_melody`, `ustx_fit_part`, `ust_import` / `ust_export` (keep each note's VBR vibrato and PBS/PBW/PBY/PBM portamento)
-- **Voicebanks**: `list_voicebanks`, `get_voicebank`, `search_oto`
-- **Utilities**: `note_to_midi`, `midi_to_note`, `beats_to_ticks`, `ticks_to_beats`, `split_lyrics`
+Tools marked *path* take an optional `path`: with a `.ustx` path they edit that file directly (OpenUtau may be closed),
+without it they edit the project open in OpenUtau.
+
+- **App**: `openutau_status`, `usage_guide`, `launch_openutau`, `close_openutau`
+- **Project**: `get_project` *path* (also lists the expressions), `new_project` *path*, `open_project` (or add another
+  file's tracks with `import_tracks=true`), `save_project`, `update_project` *path* (tempo and tempo changes, time
+  signature, key), `undo_redo`
+- **Singers**: `list_singers` (loaded in OpenUtau, or `source="disk"` with OpenUtau closed; `refresh=true` rescans),
+  `get_singer` (oto sets and alias search), `list_phonemizers`, `rank_phonemizers` (best phonemizer for a singer)
+- **Tracks and parts**: `add_track` *path*, `update_track` *path*, `remove_track`, `add_part` *path*, `update_part`
+  *path* (`fit_to_notes=true` fits a part to its notes), `remove_part`
+- **Notes and lyrics**: `list_notes` *path*, `add_notes` *path*, `add_melody` *path* (lyrics text with a melody such
+  as `A4:1 A4:1 B4:2 r:1`, or with durations and tones), `set_lyrics` *path* (new words on existing notes),
+  `edit_notes` *path* (incl. vibrato, also on many notes at once, and phoneme timing overrides), `delete_notes` *path*, `split_lyrics` (preview)
+- **Sound**: `set_note_expression`, `set_pitch` (pitch curves), `get_curve`, `set_curve` (expression curves; no
+  points resets one), `list_phonemes`
+- **Output**: `playback` (play, pause, stop, seek), `export_project` (`.wav` mixdown or per track, 44.1 kHz 16-bit as
+  OpenUtau renders it; `.mid` MIDI), `convert_ust` (`.ust` to `.ustx` and back, keeping each note's VBR vibrato and
+  PBS/PBW/PBY/PBM portamento)
+
+0.5.0 merged the 71 tools of 0.4 into these 35. Old name to new: `ustx_*` → the same tool with `path`
+(`ustx_create` → `new_project`, `ustx_summary` → `get_project`, `ustx_set_tempo` → `update_project`,
+`ustx_add_voice_part` → `add_part`, `ustx_set_track_singer` → `update_track`, `ustx_set_vibrato` → `edit_notes` (`vibrato` + `indices`),
+`ustx_assign_lyrics` → `add_melody`, `ustx_fit_part` → `update_part`); `set_tempo`, `remove_tempo`,
+`set_time_signature`, `set_key` → `update_project`; `undo`, `redo` → `undo_redo`; `import_tracks` → `open_project`;
+`list_expressions` → `get_project`; `refresh_singers`, `list_voicebanks` → `list_singers`; `get_voicebank`,
+`search_oto` → `get_singer`; `assign_lyrics` → `add_melody`; `replace_lyrics` → `set_lyrics`; `fit_part` →
+`update_part`; `clear_curve` → `set_curve`; `play`, `pause`, `stop`, `seek` → `playback`; `export_wav`,
+`export_midi` → `export_project`; `ust_import`, `ust_export` → `convert_ust`. `note_to_midi`, `midi_to_note`,
+`beats_to_ticks` and `ticks_to_beats` are gone: tools take note names and 480 ticks = one quarter note.
 
 ## Security
 
@@ -269,7 +284,7 @@ discard unsaved changes unless `force=true`.
 ## Tests
 
 ```bash
-.venv\Scripts\python tests\e2e_test.py          # file, voicebank and utility tools over stdio
+.venv\Scripts\python tests\e2e_test.py          # file-mode (path=), singer and lyric tools over stdio
 .venv\Scripts\python tests\e2e_test.py --live   # also drives the running OpenUtau (needs the plugin)
 .venv\Scripts\python tests\schema_check.py      # every tool schema against strict client rules
 ```
