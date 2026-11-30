@@ -67,6 +67,22 @@ async def file_tests(c: Client, tmp: str) -> dict:
     ok(r["lyrics"] == ["hello", "+", "beautiful", "+", "+", "world"], "English syllable split", r)
     err = await c.error("update_project")
     ok("/" in err and any("぀" <= ch <= "ヿ" for ch in err), "error message is bilingual", err)
+    err = await c.error("playback", action="rewind")  # rejected by argument validation before the tool runs
+    ok("rewind" in err and "引数が不正" in err, "argument validation errors are bilingual", err)
+    ok("引数が不正" in await c.error("list_singers", source="cloud"), "a bad Literal value is bilingual")
+    await c.error("list_singers", source="disk", refresh=True)
+    await c.error("playback", action="stop", tick=0)
+    await c.error("playback", action="seek", tick=0, track=1)
+    await c.error("open_project", path="x.ustx", import_tempo=True)
+    await c.error("open_project", path="x.ustx", import_tracks=True, force=True)
+    await c.error("save_project", path="x.wav")
+    ann = {t.name: t.annotations for t in (await c.s.list_tools()).tools}
+    ok(all(ann[n].destructiveHint for n in ("update_project", "update_track", "update_part", "edit_notes", "set_lyrics",
+                                             "set_note_expression", "set_pitch", "set_curve", "delete_notes",
+                                             "save_project", "export_project", "convert_ust")),
+       "tools that overwrite data are marked destructive")
+    ok(all(ann[n].readOnlyHint for n in ("get_project", "list_notes", "list_singers", "get_singer", "split_lyrics")),
+       "read tools are marked read-only")
 
     print("[voicebanks]")
     # Works with whatever voicebanks are installed: prefer a Japanese and an English one, else reuse any bank.
@@ -108,6 +124,15 @@ async def file_tests(c: Client, tmp: str) -> dict:
     n1 = (await c("list_notes", path=path, part=1))["notes"][3]
     ok(n1["tone"] == 65 and n1["lyric"] == "song" and n1["vibrato"]["length"] == 60, "edit note + vibrato", n1)
     ok((await c("list_notes", path=path, part=0))["notes"][2]["vibrato"]["depth"] == 30, "vibrato on one note")
+    await c("edit_notes", path=path, part=0, vibrato={"length": 70, "period": 190}, indices=[0, 1])
+    v = [n["vibrato"] for n in (await c("list_notes", path=path, part=0))["notes"]]
+    ok(v[0]["length"] == 70 and v[1]["period"] == 190 and v[2]["length"] == 50, "vibrato on listed notes", v[:3])
+    await c("edit_notes", path=path, part=0, vibrato={"depth": 22})
+    ok(all(n["vibrato"]["depth"] == 22 for n in (await c("list_notes", path=path, part=0))["notes"]), "vibrato on every note")
+    await c.error("edit_notes", path=path, part=0)
+    await c.error("edit_notes", path=path, part=0, edits=[{"index": 0, "lyric": "a"}], indices=[0])
+    await c.error("delete_notes", path=path, part=1, indices=[])
+    ok(len((await c("list_notes", path=path, part=1))["notes"]) == 4, "an empty indices list deletes nothing")
     await c.error("edit_notes", path=path, part=1, edits=[{"index": 0, "lyric": "x"}, {"index": 99, "lyric": "y"}])
     ok((await c("list_notes", path=path, part=1))["notes"][0]["lyric"] == "hello", "a bad index changes nothing")
     await c("delete_notes", path=path, part=1, indices=[3])
@@ -124,8 +149,13 @@ async def file_tests(c: Client, tmp: str) -> dict:
     ok([t["bpm"] for t in s["tempos"]] == [100] and s["key"] == 6 and s["time_signatures"][0]["beat_per_bar"] == 3,
        "remove tempo, time signature, key", s)
     await c("update_project", path=path, time_signature="4/4")
+    ok("1920" in await c.error("update_project", path=path, remove_tempo=True, tempo_tick=1920),
+       "removing a missing tempo change fails like live")
+    await c.error("new_project", path=os.path.join(tmp, "f.ustx"), force=True)
     t = await c("update_track", path=path, track=1, name="Lead", volume=-3, pan=10, mute=True)
     ok(t["name"] == "Lead" and t["volume"] == -3 and t["pan"] == 10 and t["mute"], "update track in a file", t)
+    t = await c("update_track", path=path, track=1, volume=40, pan=-300)
+    ok(t["volume"] == 12 and t["pan"] == -100, "file mode clamps volume and pan like live", t)
     t = await c("update_track", path=path, track=1, phonemizer="EN ARPA")
     ok(t["singer"] == en["id"] and t["phonemizer"].endswith("ArpasingPhonemizer"), "phonemizer alone keeps the singer", t)
     await c("update_track", path=path, track=1, phonemizer="EN X-SAMPA")

@@ -257,7 +257,7 @@ without it they edit the project open in OpenUtau.
   *path* (`fit_to_notes=true` fits a part to its notes), `remove_part`
 - **Notes and lyrics**: `list_notes` *path*, `add_notes` *path*, `add_melody` *path* (lyrics text with a melody such
   as `A4:1 A4:1 B4:2 r:1`, or with durations and tones), `set_lyrics` *path* (new words on existing notes),
-  `edit_notes` *path* (incl. vibrato and phoneme timing overrides), `delete_notes` *path*, `split_lyrics` (preview)
+  `edit_notes` *path* (incl. vibrato, also on many notes at once, and phoneme timing overrides), `delete_notes` *path*, `split_lyrics` (preview)
 - **Sound**: `set_note_expression`, `set_pitch` (pitch curves), `get_curve`, `set_curve` (expression curves; no
   points resets one), `list_phonemes`
 - **Output**: `playback` (play, pause, stop, seek), `export_project` (`.wav` mixdown or per track, 44.1 kHz 16-bit as
@@ -266,7 +266,7 @@ without it they edit the project open in OpenUtau.
 
 0.5.0 merged the 71 tools of 0.4 into these 35. Old name to new: `ustx_*` → the same tool with `path`
 (`ustx_create` → `new_project`, `ustx_summary` → `get_project`, `ustx_set_tempo` → `update_project`,
-`ustx_add_voice_part` → `add_part`, `ustx_set_track_singer` → `update_track`, `ustx_set_vibrato` → `edit_notes`,
+`ustx_add_voice_part` → `add_part`, `ustx_set_track_singer` → `update_track`, `ustx_set_vibrato` → `edit_notes` (`vibrato` + `indices`),
 `ustx_assign_lyrics` → `add_melody`, `ustx_fit_part` → `update_part`); `set_tempo`, `remove_tempo`,
 `set_time_signature`, `set_key` → `update_project`; `undo`, `redo` → `undo_redo`; `import_tracks` → `open_project`;
 `list_expressions` → `get_project`; `refresh_singers`, `list_voicebanks` → `list_singers`; `get_voicebank`,

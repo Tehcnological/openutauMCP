@@ -595,7 +595,7 @@ namespace OpenUtauMcp.Plugin {
 
         static UExpressionDescriptor CurveDescriptor(UVoicePart part, string abbr) {
             if (!Track(part.trackNo).TryGetExpDescriptor(Project, abbr, out var desc)) {
-                throw new ArgumentException($"Expression '{abbr}' not found; use list_expressions");
+                throw new ArgumentException($"Expression '{abbr}' not found; see get_project expressions");
             }
             if (desc.type != UExpressionType.Curve) throw new ArgumentException($"Expression '{abbr}' is not a curve; use set_note_expression");
             return desc;
@@ -744,7 +744,7 @@ namespace OpenUtauMcp.Plugin {
             var abbr = Str(a, "abbr").ToLowerInvariant();
             var track = Track(part.trackNo);
             if (!track.TryGetExpDescriptor(Project, abbr, out var desc)) {
-                throw new ArgumentException($"Expression '{abbr}' not found; use list_expressions");
+                throw new ArgumentException($"Expression '{abbr}' not found; see get_project expressions");
             }
             if (desc.type == UExpressionType.Curve || desc.type == UExpressionType.MaskedCurve) {
                 throw new ArgumentException($"Expression '{abbr}' is a curve; only note expressions can be set");

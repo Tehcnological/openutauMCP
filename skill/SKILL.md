@@ -179,7 +179,7 @@ The scripts are in `scripts\` next to this file (`SCRIPTS` below). They need a P
   On DiffSinger banks the scoop and the phrase-end fall sounded wrong in testing ("the trailoff and the change in
   pitch"): leave them off unless the user asks, and A/B them (section 12). To remove one:
   `set_pitch(part, indices, [{x:-40,y:0},{x:40,y:0}], snap_first=true)` restores the plain default slide.
-- Vibrato (`edit_notes` → `vibrato`): only on notes ≥ 1 beat (480); in practice on held notes of ≥ 2 beats in the
+- Vibrato (`edit_notes` → `vibrato` per note in `edits`, or top-level `vibrato` + `indices` for many notes): only on notes ≥ 1 beat (480); in practice on held notes of ≥ 2 beats in the
   middle of a phrase. Defaults: `length` 40–60 (starts partway in), `depth` 15–25 cents, `period` 170–200 ms,
   `in` 20, `out` 20. Never on short notes. Avoid it on the last held note of a phrase unless asked (users asked for
   it removed there in a cappella tests; over a backing track it won on long held hook notes, see section 7).
@@ -297,8 +297,8 @@ Observed on OpenUtau 0.1.576 with this MCP server:
   export temporarily mutes the other tracks and may leave them muted in the live project: re-check `mute` before
   building on it. Output was 44.1 kHz mono 16-bit for DiffSinger and classic banks alike (per-track; the mixdown is
   stereo). OpenUtau always writes 16-bit: there is no bit-depth option.
-- `set_note_expression(value=null)` resets; `set_curve` without points resets a curve; `edit_notes(vibrato={length:0})` turns
-  vibrato off; `set_pitch(..., [{x:-40,y:0},{x:40,y:0}], snap_first=true)` restores the default slide. `edit_notes`
+- `set_note_expression(value=null)` resets; `set_curve` without points resets a curve; `edit_notes(edits=[{index, vibrato:{length:0}}])` turns
+  vibrato off (top-level `vibrato` without `indices` changes every note); `set_pitch(..., [{x:-40,y:0},{x:40,y:0}], snap_first=true)` restores the default slide. `edit_notes`
   takes several notes per call (e.g. re-pitch a whole 20-note part in one call), and `tone` is an absolute MIDI number.
 - `remove_track` renumbers the tracks after it: remove the higher index first.
 - `open_project(path, import_tracks=true, import_tempo=false)` imports the tracks *of another project file* into the open one. Imported

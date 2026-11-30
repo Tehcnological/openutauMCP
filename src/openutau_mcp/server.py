@@ -292,6 +292,7 @@ def new_project(
             raise OpenUtauError(f"Project path must end with .ustx: {path}", f"パスは .ustx で終わる必要があります: {path}")
         if os.path.exists(path) and not overwrite:
             raise OpenUtauError(f"{path} exists; pass overwrite=true", f"{path} は既に存在します。overwrite=true を指定してください")
+        _refuse(_LIVE_ONLY, force=force)
         sid, ph = _singer(singer, phonemizer)
         project = ustx.new_project(bpm or 120, sid, ph, name or os.path.splitext(os.path.basename(path))[0])
         ustx.save(project, path)
@@ -316,7 +317,9 @@ def open_project(
     / プロジェクトを OpenUtau で開きます（force=true で未保存の変更を破棄）。import_tracks=true なら現在のプロジェクトに
     トラックを追加します。概要を返します。"""
     if import_tracks:
+        _refuse(("does not apply with import_tracks=true (nothing is discarded)", "は import_tracks=true では使えません（何も破棄されません）"), force=force)
         return bridge.call("project.import", path=os.path.abspath(path), import_tempo=import_tempo)
+    _refuse(("only works with import_tracks=true", "は import_tracks=true でのみ使えます"), import_tempo=import_tempo is not None)
     return bridge.call("project.open", path=os.path.abspath(path), force=force)
 
 
@@ -329,6 +332,8 @@ def save_project(
     Returns the project summary with saved=true. File-mode edits (path= on other tools) are saved as they happen and
     need no save. / OpenUtau のプロジェクトを .ustx で保存します（path 指定で名前を付けて保存、上書き）。概要を返します。
     path 指定の編集は即保存されるので不要です。"""
+    if path and not path.lower().endswith(".ustx"):
+        raise OpenUtauError(f"Save path must end with .ustx: {path}", f"保存先は .ustx で終わる必要があります: {path}")
     return bridge.call("project.save", path=os.path.abspath(path) if path else None)
 
 
@@ -377,6 +382,8 @@ def update_project(
             if bpm is not None:
                 ustx.set_tempo(p, bpm, tempo_tick)
             if remove_tempo:
+                if not any(t["position"] == tempo_tick for t in p.get("tempos") or []):
+                    raise OpenUtauError(f"No tempo change at tick {tempo_tick}", f"ティック {tempo_tick} にテンポ変更はありません")
                 p["tempos"] = [t for t in p.get("tempos") or [] if t["position"] != tempo_tick]
             if sig:
                 ts = [t for t in p.get("time_signatures") or [] if t.get("bar_position", 0) != time_signature_bar]
@@ -426,6 +433,7 @@ def list_singers(
     / 音源（歌手）一覧：ID・名前・種類・場所・既定の音素化器（OpenUtau からはレンダラーも）。既定が無い歌手には
     suggested_phonemizer を付けます。1つの詳細は get_singer。"""
     if source == "disk":
+        _refuse(("only works with source=\"openutau\"", "は source=\"openutau\" でのみ使えます"), refresh=refresh)
         return voicebanks.list_voicebanks()
     singers = bridge.call("singers.refresh", timeout=300) if refresh else bridge.call("singers.list")
     banks = {b["id"]: b for b in voicebanks.list_voicebanks()}
@@ -555,7 +563,7 @@ def add_track(
     return bridge.call("track.add", singer=singer, phonemizer=phonemizer, name=name, renderer=renderer)
 
 
-@_tool("Update track", idempotent=True)
+@_tool("Update track", destructive=True, idempotent=True)
 def update_track(
     track: Track,
     path: FilePath = None,
@@ -583,7 +591,9 @@ def update_track(
                 t["singer"], t["phonemizer"], t["renderer_settings"] = sid, ph, {}
             elif phonemizer:
                 t["phonemizer"] = _phonemizer_type(phonemizer)
-            for key, v in (("track_name", name), ("volume", volume), ("pan", pan), ("mute", mute), ("solo", solo)):
+            mix = (("volume", None if volume is None else min(max(volume, -24), 12)),
+                   ("pan", None if pan is None else min(max(pan, -100), 100)))  # the plugin clamps the same way live
+            for key, v in (("track_name", name), *mix, ("mute", mute), ("solo", solo)):
                 if v is not None:
                     t[key] = v
             return ustx.summary(p)["tracks"][track]
@@ -622,7 +632,7 @@ def _bar_ticks(time_signatures: list[dict] | None) -> int:
     return ts.get("beat_per_bar", 4) * 1920 // ts.get("beat_unit", 4)
 
 
-@_tool("Update voice part", idempotent=True)
+@_tool("Update voice part", destructive=True, idempotent=True)
 def update_part(
     part: Part,
     path: FilePath = None,
@@ -747,7 +757,7 @@ def add_melody(
     return {"lyrics": tokens, "warnings": warnings, **_add(path, part, notes)}
 
 
-@_tool("Set lyrics on existing notes", idempotent=True)
+@_tool("Set lyrics on existing notes", destructive=True, idempotent=True)
 def set_lyrics(
     part: Part,
     text: Annotated[str | None, Field(
@@ -780,35 +790,54 @@ def set_lyrics(
     return {"lyrics": tokens, "warnings": warnings, **result}
 
 
-@_tool("Edit notes", idempotent=True)
+@_tool("Edit notes", destructive=True, idempotent=True)
 def edit_notes(
     part: Part,
-    edits: Annotated[list[NoteEdit], Field(description="One entry per note: index plus the fields to change. / 音符ごとの変更")],
+    edits: Annotated[list[NoteEdit] | None, Field(
+        description="One entry per note: index plus the fields to change. / 音符ごとの変更")] = None,
     path: FilePath = None,
+    vibrato: Annotated[Vibrato | None, Field(
+        description="Vibrato fields for many notes at once (the notes in indices, or every note). / 複数の音符に同じビブラート")] = None,
+    indices: Annotated[list[int] | None, Field(
+        description="With vibrato: the notes that get it; omit for every note in the part. / vibrato を付ける音符（省略で全音符）")] = None,
 ) -> dict:
     """Edit notes in place by index: position, duration, tone, lyric, tuning, vibrato (any field; length > 0 turns it
-    on), phoneme_overrides (per-phoneme offset ticks, preutter/overlap ms; 0 clears). Pitch curves are kept; OpenUtau
-    clamps preutter/overlap to the sample. Use set_pitch for pitch curves, set_lyrics for many lyrics at once.
-    Returns the edited notes (file: edited count). / 番号で指定した音符をその場で編集します（位置・長さ・音高・歌詞・
-    微調整・ビブラート・音素タイミング）。ピッチ曲線は保持。ピッチ曲線は set_pitch。"""
+    on), phoneme_overrides (per-phoneme offset ticks, preutter/overlap ms; 0 clears). vibrato + indices gives the same
+    vibrato to many notes (omit indices for every note). Pitch curves are kept; OpenUtau clamps preutter/overlap to
+    the sample. Use set_pitch for pitch curves, set_lyrics for many lyrics at once. Returns the edited notes (file:
+    edited count). / 番号で指定した音符をその場で編集します（位置・長さ・音高・歌詞・微調整・ビブラート・音素タイミング）。
+    vibrato と indices で複数の音符に同じビブラート（indices 省略で全音符）。ピッチ曲線は保持。ピッチ曲線は set_pitch。"""
+    if not edits and vibrato is None:
+        raise OpenUtauError("Give edits or vibrato", "edits か vibrato を指定してください")
+    _refuse(("only works with vibrato", "は vibrato と一緒にのみ使えます"), indices=vibrato is None and indices is not None)
+
+    def payload(count: int) -> list[dict]:
+        out = [_edit_payload(e) for e in edits or []]
+        if vibrato is not None:
+            v = vibrato.values()
+            out += [{"index": i, "vibrato": v} for i in (indices if indices is not None else range(count))]
+        return out
     if path:
         def fn(p):
             vp = ustx.voice_part(p, part)
-            targets = [(_edit_payload(e), _note(vp, e.index)) for e in edits]  # check all before changing any
+            targets = [(e, _note(vp, e["index"])) for e in payload(len(vp["notes"]))]  # check all before changing any
             for e, note in targets:
                 ustx.edit_note(note, e)
             vp["duration"] = max(vp["duration"], max((n["position"] + n["duration"] for n in vp["notes"]), default=0))
-            return {"edited": len(targets)}
+            return {"edited": len({e["index"] for e, _ in targets})}
         return _edit_file(path, fn)
-    return bridge.call("notes.edit", part=part, edits=[_edit_payload(e) for e in edits])
+    count = len(bridge.call("notes.list", part=part)["notes"]) if vibrato is not None and indices is None else 0
+    return bridge.call("notes.edit", part=part, edits=payload(count))
 
 
 @_tool("Delete notes", destructive=True)
 def delete_notes(part: Part, indices: Indices = None, path: FilePath = None) -> dict:
     """Delete notes by index; omitting indices deletes every note in the part (the part stays). Later notes shift
     down in index. Live it is one undo step; with path it is permanent. Returns deleted and note_count. Use
-    remove_part to delete the part itself. / 番号で音符を削除します。indices 省略でパートの全音符（パートは残る）。
-    ライブでは取り消し可、path 指定では元に戻せません。"""
+    remove_part to delete the part itself. An empty list is refused. / 番号で音符を削除します。indices 省略でパートの
+    全音符（パートは残る）。空のリストは拒否します。ライブでは取り消し可、path 指定では元に戻せません。"""
+    if indices == []:  # the plugin treats [] as "all": never wipe a part because a computed list came out empty
+        raise OpenUtauError("indices is empty; omit it to delete every note", "indices が空です。全音符を消すなら省略してください")
     if path:
         def fn(p):
             vp = ustx.voice_part(p, part)
@@ -821,7 +850,7 @@ def delete_notes(part: Part, indices: Indices = None, path: FilePath = None) -> 
     return bridge.call("notes.delete", part=part, indices=indices)
 
 
-@_tool("Set note expression", idempotent=True)
+@_tool("Set note expression", destructive=True, idempotent=True)
 def set_note_expression(
     part: Part,
     abbr: Annotated[str, Field(
@@ -844,7 +873,7 @@ class PitchPoint(BaseModel):
     shape: str = Field("io", description="Curve to the next point: io (ease in-out), i, o, l (linear). / 次の点への曲線形状")
 
 
-@_tool("Set note pitch curve", idempotent=True)
+@_tool("Set note pitch curve", destructive=True, idempotent=True)
 def set_pitch(
     part: Part,
     indices: Annotated[list[int], Field(description="Notes that get this curve. / 曲線を設定する音符の番号")],
@@ -869,7 +898,7 @@ def get_curve(part: Part, abbr: Abbr) -> dict:
     return bridge.call("curve.get", part=part, abbr=abbr)
 
 
-@_tool("Set expression curve", idempotent=True)
+@_tool("Set expression curve", destructive=True, idempotent=True)
 def set_curve(
     part: Part,
     abbr: Abbr,
@@ -910,12 +939,14 @@ def playback(
     """Control playback in OpenUtau on the user's speakers (needs the bridge; nothing is edited). Returns playing
     and position. To check the sound yourself, render with export_project instead.
     / OpenUtau の再生を操作します（スピーカーで再生、編集はしません）。音を確かめるなら export_project で書き出します。"""
+    if action == "play":
+        return bridge.call("playback.play", tick=tick, end_tick=end_tick, track=track)
+    _refuse(("only work with action=\"play\"", "は action=\"play\" でのみ使えます"), end_tick=end_tick is not None, track=track is not None)
     if action == "seek":
         if tick is None:
             raise OpenUtauError("seek needs tick", "seek には tick が必要です")
         return bridge.call("playback.seek", tick=tick)
-    if action == "play":
-        return bridge.call("playback.play", tick=tick, end_tick=end_tick, track=track)
+    _refuse(("only works with play or seek", "は play か seek でのみ使えます"), tick=tick is not None)
     return bridge.call(f"playback.{action}")
 
 

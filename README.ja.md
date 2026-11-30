@@ -255,7 +255,7 @@ AI アシスタントにこう頼みます。
 - **トラックとパート**：`add_track` *path*、`update_track` *path*、`remove_track`、`add_part` *path*、`update_part` *path*
   （`fit_to_notes=true` で音符に合わせる）、`remove_part`
 - **音符と歌詞**：`list_notes` *path*、`add_notes` *path*、`add_melody` *path*（歌詞テキストと `A4:1 A4:1 B4:2 r:1` の
-  ようなメロディ、または長さと音高）、`set_lyrics` *path*（既存の音符の歌詞）、`edit_notes` *path*（ビブラートと音素
+  ようなメロディ、または長さと音高）、`set_lyrics` *path*（既存の音符の歌詞）、`edit_notes` *path*（ビブラート（複数の音符にまとめても可）と音素
   タイミングも）、`delete_notes` *path*、`split_lyrics`（分割の確認）
 - **音作り**：`set_note_expression`、`set_pitch`（ピッチ曲線）、`get_curve`、`set_curve`（表情カーブ。点なしで既定に戻す）、
   `list_phonemes`
