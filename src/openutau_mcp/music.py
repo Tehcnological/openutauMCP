@@ -5,7 +5,6 @@ import re
 from .errors import OpenUtauError
 
 TICKS_PER_BEAT = 480
-_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 _BASE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 _PITCH = re.compile(r"^\s*([A-Ga-g])([#b♯♭]*)\s*(-?\d+)\s*$")
 
@@ -33,17 +32,8 @@ def to_midi(pitch) -> int:
     return n
 
 
-def to_name(midi: int) -> str:
-    midi = to_midi(midi)
-    return f"{_NAMES[midi % 12]}{midi // 12 - 1}"
-
-
 def beats_to_ticks(beats: float) -> int:
     return round(beats * TICKS_PER_BEAT)
-
-
-def ticks_to_beats(ticks: int) -> float:
-    return ticks / TICKS_PER_BEAT
 
 
 def repeat_last(values, count: int, name: str) -> list:

@@ -58,97 +58,116 @@ class Client:
 
 async def file_tests(c: Client, tmp: str) -> dict:
     print("[utilities]")
-    ok(await c("note_to_midi", note="C4") == 60, "C4 = 60")
     ok((await c("usage_guide")).startswith("# OpenUtau vocals"), "usage_guide returns the skill text without front matter")
-    ok(await c("note_to_midi", note="Cb4") == 59, "Cb4 = 59")
-    ok(await c("note_to_midi", note="C-1") == 0, "C-1 = 0")
-    ok(await c("note_to_midi", note="Bb3") == 58 and await c("note_to_midi", note="A#3") == 58, "A#3 = Bb3 = 58")
-    ok(await c("midi_to_note", midi=61) == "C#4", "61 = C#4")
-    ok(await c("beats_to_ticks", beats=1.5) == 720, "1.5 beats = 720 ticks")
     r = await c("split_lyrics", text="きゃりーぱみゅぱみゅ、ちゃっと")
     ok(r["lyrics"] == ["きゃ", "り", "+", "ぱ", "みゅ", "ぱ", "みゅ", "ちゃ", "っ", "と"], "Japanese mora split", r)
     r = await c("split_lyrics", text="夜空")
     ok(r["lyrics"] == ["よ", "ぞ", "ら"], "kanji -> hiragana", r)
     r = await c("split_lyrics", text="Hel-lo, beau-ti-ful world!")
     ok(r["lyrics"] == ["hello", "+", "beautiful", "+", "+", "world"], "English syllable split", r)
-    err = await c.error("note_to_midi", note="H9")
+    err = await c.error("update_project")
     ok("/" in err and any("぀" <= ch <= "ヿ" for ch in err), "error message is bilingual", err)
 
     print("[voicebanks]")
     # Works with whatever voicebanks are installed: prefer a Japanese and an English one, else reuse any bank.
     # Only classic UTAU banks with samples: DiffSinger banks have no oto.ini and need other phonemizers.
-    banks = [b for b in await c("list_voicebanks")
-             if b.get("singer_type", "utau") == "utau" and (await c("get_voicebank", voicebank=b["id"]))["alias_count"]]
+    banks = [b for b in await c("list_singers", source="disk")
+             if b.get("singer_type", "utau") == "utau" and (await c("get_singer", singer=b["id"]))["alias_count"]]
     ok(len(banks) > 0, "at least one classic UTAU voicebank installed (the tests need one)", banks)
     ja = next((b for b in banks if "JapanesePresamp" in (b.get("default_phonemizer") or "")), banks[0])
     en = next((b for b in banks if b is not ja and any(k in (b.get("name") or "") + (b.get("default_phonemizer") or "")
                for k in ("English", "Arpasing", "XSampa", "VCCV"))), ja)
     print(f"  using voicebanks: ja={ja['id']!r} en={en['id']!r}")
-    r = await c("search_oto", voicebank=ja["id"], query="", limit=5)
-    ok(r["total"] > 0, "oto search lists aliases", r["total"])
-    r = await c("get_voicebank", voicebank=en["name"])
+    r = (await c("get_singer", singer=ja["id"], alias_query="", limit=5))["aliases"]
+    ok(r["total"] > 0 and len(r["results"]) == 5, "oto search lists aliases", r["total"])
+    r = await c("get_singer", singer=en["name"])
     ok(r["alias_count"] > 0, "voicebank oto parsed", r["alias_count"])
 
-    print("[ustx file tools]")
+    print("[file mode (path=)]")
     path = os.path.join(tmp, "song.ustx")
-    s = await c("ustx_create", path=path, bpm=120, singer=ja["id"])
+    s = await c("new_project", path=path, bpm=120, singer=ja["id"])
     ok(s["tracks"][0]["singer"] == ja["id"] and "JapanesePresamp" in s["tracks"][0]["phonemizer"], "create with singer")
-    ok((await c("ustx_add_voice_part", path=path, track=0, position=0, duration=1920, name="JA"))["part"] == 0, "add part 0")
-    r = await c("ustx_assign_lyrics", path=path, part=0, text="さくら さくら やよいの そらは",
+    ok("overwrite" in await c.error("new_project", path=path), "new_project refuses to overwrite")
+    await c.error("new_project", path=os.path.join(tmp, "x.txt"))
+    ok((await c("add_part", path=path, track=0, position=0, duration=1920, name="JA"))["part"] == 0, "add part 0")
+    r = await c("add_melody", path=path, part=0, lyrics="さくら さくら やよいの そらは",
                 durations=[480, 480, 960], tones=["A4", "A4", "B4"])
     ok(r["lyrics"][:3] == ["さ", "く", "ら"] and len(r["added"]) == 13, "assign Japanese lyrics", r)
-    t = await c("ustx_add_track", path=path, name="EN", singer=en["id"], phonemizer="EN X-SAMPA")
+    t = await c("add_track", path=path, name="EN", singer=en["id"], phonemizer="EN X-SAMPA")
     ok(t["track"] == 1, "add English track")
-    ok((await c("ustx_add_voice_part", path=path, track=1, position=0, duration=1920, name="EN"))["part"] == 1, "add part 1")
-    r = await c("ustx_assign_lyrics", path=path, part=1, text="Hel-lo world", tones="C4", start_tick=960)
+    await c.error("add_track", path=path, renderer="CLASSIC")
+    ok((await c("add_part", path=path, track=1, position=0, duration=1920, name="EN"))["part"] == 1, "add part 1")
+    r = await c("add_melody", path=path, part=1, lyrics="Hel-lo world", tones="C4", start_tick=960)
     ok(r["lyrics"] == ["hello", "+", "world"], "assign English lyrics", r)
-    await c("ustx_add_notes", path=path, part=1, notes=[{"position": 3840, "duration": 480, "tone": "E4", "lyric": "sing"}])
-    notes = (await c("ustx_list_notes", path=path, part=1))["notes"]
+    r = await c("add_notes", path=path, part=1, notes=[{"position": 3840, "duration": 480, "tone": "E4", "lyric": "sing"}])
+    ok(r["added"] == [3] and r["note_count"] == 4 and r["part_duration"] == 4320, "add notes grows the part", r)
+    notes = (await c("list_notes", path=path, part=1))["notes"]
     ok([n["lyric"] for n in notes] == ["hello", "+", "world", "sing"] and notes[0]["tone"] == 60, "list notes", notes)
-    await c("ustx_edit_notes", path=path, part=1, edits=[{"index": 3, "tone": "F4", "lyric": "song", "vibrato": {"length": 60}}])
-    await c("ustx_set_vibrato", path=path, part=0, indices=[2], vibrato={"length": 50, "depth": 30})
-    n1 = (await c("ustx_list_notes", path=path, part=1))["notes"][3]
+    await c("edit_notes", path=path, part=1, edits=[{"index": 3, "tone": "F4", "lyric": "song", "vibrato": {"length": 60}}])
+    await c("edit_notes", path=path, part=0, edits=[{"index": 2, "vibrato": {"length": 50, "depth": 30}}])
+    n1 = (await c("list_notes", path=path, part=1))["notes"][3]
     ok(n1["tone"] == 65 and n1["lyric"] == "song" and n1["vibrato"]["length"] == 60, "edit note + vibrato", n1)
-    await c("ustx_delete_notes", path=path, part=1, indices=[3])
-    ok(len((await c("ustx_list_notes", path=path, part=1))["notes"]) == 3, "delete note")
-    await c("ustx_set_tempo", path=path, bpm=100)
-    s = await c("ustx_set_tempo", path=path, bpm=140, tick=1920)
+    ok((await c("list_notes", path=path, part=0))["notes"][2]["vibrato"]["depth"] == 30, "vibrato on one note")
+    await c.error("edit_notes", path=path, part=1, edits=[{"index": 0, "lyric": "x"}, {"index": 99, "lyric": "y"}])
+    ok((await c("list_notes", path=path, part=1))["notes"][0]["lyric"] == "hello", "a bad index changes nothing")
+    await c("delete_notes", path=path, part=1, indices=[3])
+    ok(len((await c("list_notes", path=path, part=1))["notes"]) == 3, "delete note")
+    r = await c("set_lyrics", path=path, part=1, text="Good-bye", start_index=0)
+    ok(r["lyrics"] == ["goodbye", "+"] and r["changed"] == 2, "set lyrics from text", r)
+    await c("set_lyrics", path=path, part=1, lyrics=["moon"], start_index=2)
+    ok([n["lyric"] for n in (await c("list_notes", path=path, part=1))["notes"]] == ["goodbye", "+", "moon"], "set exact lyrics")
+    await c.error("set_lyrics", path=path, part=1, lyrics=["a", "b"], start_index=2)
+    await c("update_project", path=path, bpm=100)
+    s = await c("update_project", path=path, bpm=140, tempo_tick=1920)
     ok([t["bpm"] for t in s["tempos"]] == [100, 140], "tempo + tempo change", s["tempos"])
-    part0 = (await c("ustx_summary", path=path))["voice_parts"][0]
+    s = await c("update_project", path=path, remove_tempo=True, tempo_tick=1920, time_signature="3/4", key="F#")
+    ok([t["bpm"] for t in s["tempos"]] == [100] and s["key"] == 6 and s["time_signatures"][0]["beat_per_bar"] == 3,
+       "remove tempo, time signature, key", s)
+    await c("update_project", path=path, time_signature="4/4")
+    t = await c("update_track", path=path, track=1, name="Lead", volume=-3, pan=10, mute=True)
+    ok(t["name"] == "Lead" and t["volume"] == -3 and t["pan"] == 10 and t["mute"], "update track in a file", t)
+    t = await c("update_track", path=path, track=1, phonemizer="EN ARPA")
+    ok(t["singer"] == en["id"] and t["phonemizer"].endswith("ArpasingPhonemizer"), "phonemizer alone keeps the singer", t)
+    await c("update_track", path=path, track=1, phonemizer="EN X-SAMPA")
+    part0 = (await c("get_project", path=path))["voice_parts"][0]
     ok(part0["duration"] >= 14 * 480, "part grew to fit notes", part0)
     mel = os.path.join(tmp, "melody.ustx")
-    await c("ustx_create", path=mel, bpm=90)
-    await c("ustx_add_voice_part", path=mel, track=0, duration=7680)
-    await c("ustx_add_melody", path=mel, part=0, melody="A4:1 A4:1 B4:2 r:1/2 C5:3/2", lyrics="さくらー")
-    notes = (await c("ustx_list_notes", path=mel, part=0))["notes"]
+    await c("new_project", path=mel, bpm=90)
+    await c("add_part", path=mel, track=0, duration=7680)
+    await c("add_melody", path=mel, part=0, melody="A4:1 A4:1 B4:2 r:1/2 C5:3/2", lyrics="さくらー")
+    notes = (await c("list_notes", path=mel, part=0))["notes"]
     ok([(n["lyric"], n["tone"], n["position"], n["duration"]) for n in notes] ==
        [("さ", 69, 0, 480), ("く", 69, 480, 480), ("ら", 71, 960, 960), ("+", 72, 2160, 720)], "add melody with lyrics", notes)
-    await c.error("ustx_add_melody", path=mel, part=0, melody="A4 B4", lyrics="あ")
-    ok((await c("ustx_fit_part", path=mel, part=0))["duration"] == 3840, "fit part to the next bar line")
+    await c.error("add_melody", path=mel, part=0, melody="A4 B4", lyrics="あ")
+    await c.error("add_melody", path=mel, part=0, melody="A4 B4", tones=60)
+    ok((await c("update_part", path=mel, part=0, fit_to_notes=True))["duration"] == 3840, "fit part to the next bar line")
+    p = await c("update_part", path=mel, part=0, name="Verse", position=1920)
+    ok(p["name"] == "Verse" and p["position"] == 1920 and p["duration"] == 3840, "rename and move a part", p)
 
     print("[ust import/export]")
-    await c("ustx_add_notes", path=path, part=0, notes=[{"position": 12480, "duration": 480, "tone": 69, "lyric": "ら"}])
+    await c("add_notes", path=path, part=0, notes=[{"position": 12480, "duration": 480, "tone": 69, "lyric": "ら"}])
     ust_path = os.path.join(tmp, "song.ust")
-    await c("ust_export", ustx_path=path, ust_path=ust_path, part=0)
+    await c("convert_ust", source=path, destination=ust_path, part=0)
     raw = open(ust_path, "rb").read().decode("shift_jis")
     ok("Lyric=さ" in raw and "Lyric=R" in raw and "Tempo=100" in raw, "UST export is Shift_JIS with rests")
     other = os.path.join(tmp, "song.bat")
-    await c.error("ust_export", ustx_path=path, ust_path=other, part=0)
+    await c.error("convert_ust", source=path, destination=other, part=0)
     ok(not os.path.exists(other), "UST export only writes .ust files")
-    ok("overwrite" in await c.error("ust_export", ustx_path=path, ust_path=ust_path, part=0), "UST export refuses to overwrite")
-    await c("ust_export", ustx_path=path, ust_path=ust_path, part=0, overwrite=True)
+    ok("overwrite" in await c.error("convert_ust", source=path, destination=ust_path, part=0), "UST export refuses to overwrite")
+    await c.error("convert_ust", source=path, destination=ust_path, overwrite=True, singer=ja["id"])
+    await c("convert_ust", source=path, destination=ust_path, part=0, overwrite=True)
     back = os.path.join(tmp, "back.ustx")
-    await c("ust_import", ust_path=ust_path, ustx_path=back, singer=ja["id"])
-    a = (await c("ustx_list_notes", path=path, part=0))["notes"]
-    b = (await c("ustx_list_notes", path=back, part=0))["notes"]
+    await c("convert_ust", source=ust_path, destination=back, singer=ja["id"])
+    a = (await c("list_notes", path=path, part=0))["notes"]
+    b = (await c("list_notes", path=back, part=0))["notes"]
     ok([(n["position"], n["duration"], n["tone"], n["lyric"]) for n in a] ==
        [(n["position"], n["duration"], n["tone"], n["lyric"]) for n in b], "UST round trip keeps notes")
     utf = os.path.join(tmp, "utf8.ust")
     with open(utf, "w", encoding="utf-8") as f:
         f.write("[#VERSION]\nUST Version1.2\nCharset=UTF-8\n[#SETTING]\nTempo=90\n[#0000]\nLength=480\nLyric=R\nNoteNum=60\n"
                 "[#0001]\nLength=960\nLyric=うた\nNoteNum=62\n[#TRACKEND]\n")
-    s = await c("ust_import", ust_path=utf, ustx_path=os.path.join(tmp, "utf8.ustx"))
-    n = (await c("ustx_list_notes", path=os.path.join(tmp, "utf8.ustx"), part=0))["notes"]
+    s = await c("convert_ust", source=utf, destination=os.path.join(tmp, "utf8.ustx"))
+    n = (await c("list_notes", path=os.path.join(tmp, "utf8.ustx"), part=0))["notes"]
     ok(s["tempos"][0]["bpm"] == 90 and n == [{**n[0], "position": 480, "duration": 960, "tone": 62, "lyric": "うた"}],
        "UST import honours Charset= and skips rests", n)
     tuned = os.path.join(tmp, "tuned.ust")
@@ -159,8 +178,8 @@ async def file_tests(c: Client, tmp: str) -> dict:
                 "VBR=65,180,35,20,30,0,0,0\n[#0002]\nLength=480\nLyric=R\nNoteNum=60\n"
                 "[#0003]\nLength=480\nLyric=u\nNoteNum=64\nPBS=-30\n[#TRACKEND]\n")
     tx = os.path.join(tmp, "tuned.ustx")
-    await c("ust_import", ust_path=tuned, ustx_path=tx)
-    n = (await c("ustx_list_notes", path=tx, part=0))["notes"]
+    await c("convert_ust", source=tuned, destination=tx)
+    n = (await c("list_notes", path=tx, part=0))["notes"]
     pts = [(p["x"], p["y"], p["shape"]) for p in n[1]["pitch"]["points"]]
     ok(pts == [(-50, -20, "io"), (10, 5, "l"), (110, 0, "o")], "UST import keeps PBS/PBW/PBY/PBM", pts)
     ok(n[1]["vibrato"] == {"length": 65, "period": 180, "depth": 35, "in": 20, "out": 30, "shift": 0, "drift": 0},
@@ -173,21 +192,21 @@ async def file_tests(c: Client, tmp: str) -> dict:
                  .stdout.splitlines() if ln.startswith("    ")] for f in (tuned, tx)]
         ok(seen[0] and seen[0] == seen[1], "UST import matches OpenUtau's importer", seen)
     tuned2 = os.path.join(tmp, "tuned2.ust")
-    await c("ust_export", ustx_path=tx, ust_path=tuned2, encoding="utf-8")
+    await c("convert_ust", source=tx, destination=tuned2, encoding="utf-8")
     raw = open(tuned2, encoding="utf-8").read()
     ok("PBS=-50;-20" in raw and "PBW=60,100" in raw and "PBM=,s,r" in raw and "VBR=65,180,35,20,30,0,0" in raw,
        "UST export writes PBS/PBW/PBY/PBM and VBR", raw)
-    await c("ust_import", ust_path=tuned2, ustx_path=os.path.join(tmp, "tuned2.ustx"))
-    n2 = (await c("ustx_list_notes", path=os.path.join(tmp, "tuned2.ustx"), part=0))["notes"]
+    await c("convert_ust", source=tuned2, destination=os.path.join(tmp, "tuned2.ustx"))
+    n2 = (await c("list_notes", path=os.path.join(tmp, "tuned2.ustx"), part=0))["notes"]
     ok([(x["pitch"], x["vibrato"]) for x in n2] == [(x["pitch"], x["vibrato"]) for x in n], "UST tuning round trip", n2)
-    await c("ustx_edit_notes", path=tx, part=0, edits=[{"index": 1, "phoneme_overrides": [
+    await c("edit_notes", path=tx, part=0, edits=[{"index": 1, "phoneme_overrides": [
         {"index": 0, "offset": -30, "preutter_delta": 12.5}, {"index": 1, "overlap_delta": 5}]}])
-    ov = (await c("ustx_list_notes", path=tx, part=0))["notes"][1]["phoneme_overrides"]
+    ov = (await c("list_notes", path=tx, part=0))["notes"][1]["phoneme_overrides"]
     ok(ov == [{"index": 0, "offset": -30, "preutter_delta": 12.5}, {"index": 1, "overlap_delta": 5.0}],
        "edit phoneme overrides", ov)
-    await c("ustx_edit_notes", path=tx, part=0, edits=[{"index": 1, "phoneme_overrides": [
+    await c("edit_notes", path=tx, part=0, edits=[{"index": 1, "phoneme_overrides": [
         {"index": 0, "offset": 0, "preutter_delta": 0}]}])
-    ov = (await c("ustx_list_notes", path=tx, part=0))["notes"][1]["phoneme_overrides"]
+    ov = (await c("list_notes", path=tx, part=0))["notes"][1]["phoneme_overrides"]
     ok(ov == [{"index": 1, "overlap_delta": 5.0}], "0 clears a phoneme override", ov)
 
     if os.path.isfile(USTXCHECK):
@@ -227,15 +246,15 @@ async def live_tests(c: Client, tmp: str, ctx: dict):
     before = (await c("list_notes", part=0))["notes"]
     r = await c("edit_notes", part=0, edits=[{"index": 0, "tone": "C5", "duration": 240}, {"index": 1, "position": 240}])
     ok(r["notes"][0]["tone"] == 72 and r["notes"][0]["duration"] == 240 and r["notes"][1]["position"] == 240, "edit notes in place")
-    await c("undo")
+    await c("undo_redo")
     ok((await c("list_notes", part=0))["notes"][:2] == before[:2], "undo restores the edit (one undo step)")
-    await c("redo")
+    await c("undo_redo", action="redo")
     ok((await c("list_notes", part=0))["notes"][0]["tone"] == 72, "redo")
 
     r = await c("set_lyrics", part=0, text="ゆうやけ こやけで", start_index=0)
     notes = (await c("list_notes", part=0))["notes"]
     ok([n["lyric"] for n in notes[:7]] == ["ゆ", "う", "や", "け", "こ", "や", "け"], "Japanese lyrics on existing notes", r)
-    r = await c("assign_lyrics", part=1, text="Twin-kle lit-tle star", start_tick=1920, durations=[240, 240, 480], tones=["G4", "G4", "D5"])
+    r = await c("add_melody", part=1, lyrics="Twin-kle lit-tle star", start_tick=1920, durations=[240, 240, 480], tones=["G4", "G4", "D5"])
     ok(r["lyrics"] == ["twinkle", "+", "little", "+", "star"] and len(r["added"]) == 5, "English lyrics as new notes", r)
 
     print("[live: phonemes]")
@@ -248,14 +267,14 @@ async def live_tests(c: Client, tmp: str, ctx: dict):
     await c("edit_notes", part=0, edits=[{"index": 1, "phoneme_overrides": [{"index": 0, "offset": -20}]}])
     ov = (await c("list_notes", part=0))["notes"][1]["phoneme_overrides"]
     ok(ov and ov[0]["index"] == 0 and ov[0]["offset"] == -20, "phoneme offset override", ov)
-    await c("undo")
+    await c("undo_redo")
 
     print("[live: expression + undo]")
     await c("set_note_expression", part=0, abbr="vel", value=150, indices=[0, 1])
     exps = [n["expressions"] for n in (await c("list_notes", part=0))["notes"][:3]]
     ok(any(e["abbr"] == "vel" and e["value"] == 150 for e in exps[0]) and not any(e["abbr"] == "vel" for e in exps[2]),
        "velocity set on chosen notes", exps)
-    await c("undo")
+    await c("undo_redo")
     exps = [n["expressions"] for n in (await c("list_notes", part=0))["notes"][:2]]
     ok(not any(e["abbr"] == "vel" for es in exps for e in es), "undo removes the expression", exps)
     await c.error("set_note_expression", part=0, abbr="dyn", value=1)
@@ -269,15 +288,15 @@ async def live_tests(c: Client, tmp: str, ctx: dict):
     await c("set_curve", part=0, abbr="dyn", points=[[0, 0], [960, -60], [1920, 0]])
     cur = await c("get_curve", part=0, abbr="dyn")
     ok(any(x == 960 and y == -60 for x, y in cur["points"]), "dynamics curve drawn", cur["points"][:8])
-    await c("clear_curve", part=0, abbr="dyn")
+    await c("set_curve", part=0, abbr="dyn")
     ok(all(y == 0 for _, y in (await c("get_curve", part=0, abbr="dyn"))["points"]), "curve cleared")
     await c.error("set_curve", part=0, abbr="vel", points=[[0, 1]])
-    ok(any(s["id"] == ctx["ja"]["id"] for s in await c("refresh_singers")), "refresh singers keeps installed banks")
+    ok(any(s["id"] == ctx["ja"]["id"] for s in await c("list_singers", refresh=True)), "refresh singers keeps installed banks")
 
     print("[live: tempo / key / tracks]")
-    p = await c("set_tempo", bpm=150)
+    p = await c("update_project", bpm=150)
     ok(p["tempos"][0]["bpm"] == 150, "tempo set live")
-    p = await c("set_key", key="D")
+    p = await c("update_project", key="D")
     ok(p["key"] == 2, "key set")
     p = await c("add_track", singer=ctx["ja"]["name"], name="Harmony")
     t = p["summary"]["tracks"][p["track"]]
@@ -290,32 +309,35 @@ async def live_tests(c: Client, tmp: str, ctx: dict):
     ok(len((await c("get_project"))["tracks"]) == 2, "remove track")
 
     print("[live: playback]")
-    r = await c("play", tick=0, end_tick=480)
-    await c("stop")
+    r = await c("playback", action="play", tick=0, end_tick=480)
+    await c("playback", action="stop")
     ok(isinstance(r, dict) and "playing" in r, "play / stop")
-    ok((await c("seek", tick=960))["position"] == 960, "seek")
+    ok((await c("playback", action="seek", tick=960))["position"] == 960, "seek")
 
     print("[live: export + save]")
     wav = os.path.join(tmp, "mix.wav")
-    r = await c("export_wav", path=wav)
+    r = await c("export_project", path=wav)
     size = os.path.getsize(wav) if os.path.exists(wav) else 0
     ok(size > 200_000, f"mixdown WAV rendered ({size} bytes)", r)
-    r = await c("export_wav", path=os.path.join(tmp, "tracks", "t.wav"), per_track=True)
+    r = await c("export_project", path=os.path.join(tmp, "tracks", "t.wav"), per_track=True)
     ok(len(r["files"]) == 2 and all(f["bytes"] > 50_000 for f in r["files"]), "per-track WAVs", r)
     mid = os.path.join(tmp, "song.mid")
-    ok((await c("export_midi", path=mid))["bytes"] > 0, "MIDI export")
+    ok((await c("export_project", path=mid))["bytes"] > 0, "MIDI export")
     saved = os.path.join(tmp, "saved.ustx")
     p = await c("save_project", path=saved)
     ok(p["saved"] and os.path.isfile(saved), "save project")
-    s = await c("ustx_summary", path=saved)
+    s = await c("get_project", path=saved)
     ok(s["tempos"][0]["bpm"] == 150 and s["voice_parts"][1]["note_count"] == 8, "file tools read OpenUtau's saved file", s)
 
 
 def unit_tests():
     print("[guide and launch helpers]")
     sys.path.insert(0, os.path.join(ROOT, "src"))
-    from openutau_mcp import app
+    from openutau_mcp import app, music
     from openutau_mcp.server import FRONT_MATTER
+    for name, midi in {"C4": 60, "Cb4": 59, "C-1": 0, "Bb3": 58, "A#3": 58, 61: 61, "61": 61}.items():
+        ok(music.to_midi(name) == midi, f"{name} = MIDI {midi}")
+    ok(music.beats_to_ticks(1.5) == 720, "1.5 beats = 720 ticks")
     for src, want in {"---\nname: x\n---\n# T\n\n---\n\n## N\n": "# T\n\n---\n\n## N\n",
                       "---\n---\n# T\nintro\n\n---\n\n## N\n": "# T\nintro\n\n---\n\n## N\n",
                       "---\nname: x\n---": "", "# T\n---\n": "# T\n---\n"}.items():
