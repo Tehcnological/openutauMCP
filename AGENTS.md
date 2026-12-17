@@ -36,3 +36,4 @@ Claude users can install [skill/SKILL.md](skill/SKILL.md) as a skill instead; th
 - Single-file build (exe with the plugin inside, plus the loose DLL):
   `powershell -ExecutionPolicy Bypass -File packaging\build.ps1`. The plugin compiles against an installed OpenUtau.
 - Keep the repository generic: no personal names, song titles or local paths in code, docs or tests.
+- Commit as `git -c user.name="Tehcnological" -c user.email="243516562+Tehcnological@users.noreply.github.com"`. Never use, invent or look up any other email address for an author, committer or `Co-authored-by` line. AI attribution trailers such as `noreply@anthropic.com` are fine.
