@@ -2,6 +2,8 @@
 
 [English README](README.md)
 
+> 外部からのコード貢献とプルリクエストは、本プロジェクトを utAIro に統合する準備が整うまで、一時的に受け付けていません。バグ報告、機能要望、ご意見は、引き続き GitHub Issues で歓迎します。
+
 MCP クライアント（Claude、Cursor、VS Code、Codex、Gemini CLI など）の AI アシスタントから Windows 版 [OpenUtau](https://github.com/openutau/OpenUtau) 0.1.576 を
 操作するための MCP サーバーです。**日本語と英語**の歌詞でメロディを作り、歌手・音素化器を選び、発音を確認し、
 再生や WAV / MIDI 書き出しができます。

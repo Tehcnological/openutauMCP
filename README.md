@@ -2,6 +2,8 @@
 
 [日本語版 README はこちら](README.ja.md)
 
+> External code contributions and pull requests are temporarily closed while this project is prepared for integration into utAIro. Bug reports, feature requests and general feedback remain welcome through GitHub Issues.
+
 Lets AI assistants in any MCP client (Claude, Cursor, VS Code, Codex, Gemini CLI and others) operate [OpenUtau](https://github.com/openutau/OpenUtau) 0.1.576 on
 Windows: write melodies and lyrics in **English and Japanese**, pick singers and phonemizers, check pronunciation,
 play, and export WAV/MIDI.
